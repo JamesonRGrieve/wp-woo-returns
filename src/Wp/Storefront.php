@@ -44,10 +44,15 @@ final class Storefront
      */
     public static function queryVars(mixed $vars): array
     {
-        $vars = is_array($vars) ? array_filter($vars, is_string(...)) : [];
-        $vars[self::ENDPOINT] = self::ENDPOINT;
+        $out = [];
+        foreach (is_array($vars) ? $vars : [] as $key => $var) {
+            if (is_string($var)) {
+                $out[(string) $key] = $var;
+            }
+        }
+        $out[self::ENDPOINT] = self::ENDPOINT;
 
-        return $vars;
+        return $out;
     }
 
     /**
@@ -175,7 +180,8 @@ final class Storefront
         if (!$order->has_status('completed') || $completed === null) {
             return [];
         }
-        $window = (int) get_option(self::WINDOW_OPTION, self::DEFAULT_WINDOW);
+        $option = get_option(self::WINDOW_OPTION, self::DEFAULT_WINDOW);
+        $window = is_numeric($option) ? (int) $option : self::DEFAULT_WINDOW;
         if ($window > 0 && $completed->getTimestamp() + $window * DAY_IN_SECONDS < time()) {
             return [];
         }

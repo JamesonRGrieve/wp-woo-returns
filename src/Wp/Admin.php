@@ -9,7 +9,6 @@ namespace WooReturns\Wp;
 use InvalidArgumentException;
 use WC_Order;
 use WC_Order_Item_Product;
-use WC_Order_Refund;
 use WooReturns\Resolution;
 use WooReturns\ReturnItem;
 use WooReturns\ReturnRequest;
@@ -112,14 +111,12 @@ final class Admin
         if ($refunds !== []) {
             echo '<fieldset><legend>' . esc_html__('Refunds that settle it', self::DOMAIN) . '</legend>';
             foreach ($refunds as $refund) {
-                if ($refund instanceof WC_Order_Refund) {
-                    printf(
-                        '<label><input type="checkbox" name="wcr_refunds[]" value="%d"%s> %s</label><br>',
-                        $refund->get_id(),
-                        checked(in_array($refund->get_id(), $return->refundIds, true), true, false),
-                        wp_kses_post(sprintf('#%d · %s · %s', $refund->get_id(), wc_price((float) $refund->get_amount(), ['currency' => $order->get_currency()]), $refund->get_reason())),
-                    );
-                }
+                printf(
+                    '<label><input type="checkbox" name="wcr_refunds[]" value="%d"%s> %s</label><br>',
+                    $refund->get_id(),
+                    checked(in_array($refund->get_id(), $return->refundIds, true), true, false),
+                    wp_kses_post(sprintf('#%d · %s · %s', $refund->get_id(), wc_price((float) $refund->get_amount(), ['currency' => $order->get_currency()]), $refund->get_reason())),
+                );
             }
             echo '</fieldset>';
         }
@@ -141,7 +138,8 @@ final class Admin
             $status = $return->status;
         }
         $resolution = Resolution::tryFrom(is_string($_POST['wcr_resolution'] ?? null) ? sanitize_key($_POST['wcr_resolution']) : '') ?? $return->resolution;
-        $refunds = is_array($_POST['wcr_refunds'] ?? null) ? array_values(array_map('absint', $_POST['wcr_refunds'])) : [];
+        $posted = is_array($_POST['wcr_refunds'] ?? null) ? $_POST['wcr_refunds'] : [];
+        $refunds = array_values(array_filter(array_map(static fn(mixed $refund): int => is_numeric($refund) ? (int) $refund : 0, $posted), static fn(int $refund): bool => $refund > 0));
         remove_action('save_post_' . Returns::POST_TYPE, self::save(...));
         try {
             Returns::save(new ReturnRequest(
