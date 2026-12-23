@@ -86,6 +86,69 @@ final class ReturnRequestTest extends TestCase
         self::assertSame([], $return->withStatus(ReturnStatus::Cancelled)->held());
     }
 
+    public function testAReturnWithNoOriginalOrderRoundTripsThroughJson(): void
+    {
+        $return = new ReturnRequest(
+            null,
+            [new ReturnItem(null, 2, true, 81, 'Mug', '36.00'), new ReturnItem(null, 1, false, name: 'Custom amount', amount: '5')],
+            ReturnStatus::Completed,
+            resolution: Resolution::Refund,
+            externalId: 'square:return-order:Q7',
+            customerId: 9,
+            refundTotal: '41.00',
+            currency: 'CAD',
+        );
+
+        $copy = ReturnRequest::fromJson($return->toJson());
+
+        self::assertNotNull($copy);
+        self::assertTrue($return->equals($copy));
+        self::assertFalse($copy->hasOrder());
+        self::assertNull($copy->orderId);
+        self::assertSame(81, $copy->items[0]->productId);
+        self::assertNull($copy->items[1]->productId);
+        self::assertSame('Custom amount', $copy->items[1]->name);
+        self::assertSame(['41.00', 'CAD', 9], [$copy->refundTotal, $copy->currency, $copy->customerId]);
+        self::assertSame([], $copy->held(), 'a return with no order holds no order lines');
+        self::assertSame([], $copy->overReturned([], []));
+        self::assertSame([], $copy->decided(ReturnStatus::Completed, Resolution::Refund, [5])->refundIds, 'no WooCommerce refund can settle it');
+    }
+
+    public function testAReturnOnAnOrderStoresAsItDidBefore(): void
+    {
+        // Returns saved before returns without an order existed must still compare equal, or a re-run would rewrite them.
+        $stored = '{"order":12,"items":[{"item":5,"quantity":2,"restock":true}],"status":"requested","reason":"","note":"","resolution":"none","refunds":[],"exchange_order":null,"external_id":null,"requested_at":null}';
+        $return = ReturnRequest::fromJson($stored);
+
+        self::assertNotNull($return);
+        self::assertSame($stored, $return->toJson());
+    }
+
+    public function testKeepsOrderLinesAndProductsApart(): void
+    {
+        foreach ([
+            'an order line on a return without an order' => static fn() => new ReturnRequest(null, [new ReturnItem(5, 1)]),
+            'a product on a return on an order' => static fn() => new ReturnRequest(1, [new ReturnItem(null, 1, productId: 3)]),
+            'an item with neither line, product nor name' => static fn() => new ReturnItem(null, 1),
+            'a line with its own amount' => static fn() => new ReturnItem(5, 1, amount: '2.00'),
+            'a negative amount' => static fn() => new ReturnItem(null, 1, name: 'Mug', amount: '-2'),
+            'a WooCommerce refund without an order' => static fn() => new ReturnRequest(null, [new ReturnItem(null, 1, name: 'Mug')], refundIds: [4]),
+            'a refund total on an order' => static fn() => new ReturnRequest(1, [new ReturnItem(5, 1)], refundTotal: '3.00'),
+            'a customer on an order' => static fn() => new ReturnRequest(1, [new ReturnItem(5, 1)], customerId: 2),
+            'a bad currency' => static fn() => new ReturnRequest(null, [new ReturnItem(null, 1, name: 'Mug')], currency: 'cad'),
+            'a bad refund total' => static fn() => new ReturnRequest(null, [new ReturnItem(null, 1, name: 'Mug')], refundTotal: '3,00'),
+        ] as $case => $make) {
+            try {
+                $make();
+                self::fail("accepted {$case}");
+            } catch (InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+        self::assertNull(ReturnRequest::fromJson('{"order": "12", "items": [{"item": 5, "quantity": 1}]}'));
+        self::assertNull(ReturnRequest::fromJson('{"items": [{"item": 5, "quantity": 1}]}'), 'the order key is required, even when null');
+    }
+
     public function testStatusesMoveForwardOnly(): void
     {
         self::assertSame([ReturnStatus::Approved, ReturnStatus::Rejected, ReturnStatus::Cancelled], ReturnStatus::Requested->next());

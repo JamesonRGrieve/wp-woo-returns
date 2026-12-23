@@ -11,7 +11,6 @@ use WC_Order;
 use WC_Order_Item_Product;
 use WooReturns\Resolution;
 use WooReturns\ReturnItem;
-use WooReturns\ReturnRequest;
 use WooReturns\ReturnStatus;
 use WP_Post;
 
@@ -72,12 +71,16 @@ final class Admin
     public static function box(WP_Post $post): void
     {
         $return = Returns::get($post->ID);
-        $order = $return === null ? null : wc_get_order($return->orderId);
-        if ($return === null || !$order instanceof WC_Order) {
+        if ($return === null) {
+            return;
+        }
+        $order = $return->orderId === null ? null : wc_get_order($return->orderId);
+        if ($return->orderId !== null && !$order instanceof WC_Order) {
             echo '<p>' . esc_html__('This return\'s order no longer exists.', self::DOMAIN) . '</p>';
 
             return;
         }
+        $order = $order instanceof WC_Order ? $order : null;
         wp_nonce_field(self::NONCE, '_wcr_nonce');
         echo '<p>' . esc_html__('Order', self::DOMAIN) . ': ';
         self::orderLink($return->orderId);
@@ -86,10 +89,9 @@ final class Admin
         }
         echo '</p><table class="widefat striped"><thead><tr><th>' . esc_html__('Item', self::DOMAIN) . '</th><th>' . esc_html__('Quantity', self::DOMAIN) . '</th><th>' . esc_html__('Restock', self::DOMAIN) . '</th></tr></thead><tbody>';
         foreach ($return->items as $item) {
-            $line = $order->get_item($item->orderItemId);
             printf(
                 '<tr><td>%s</td><td>%d</td><td>%s</td></tr>',
-                esc_html($line instanceof WC_Order_Item_Product ? $line->get_name() : '#' . $item->orderItemId),
+                esc_html(self::itemName($item, $order)),
                 $item->quantity,
                 $item->restock ? esc_html__('Yes', self::DOMAIN) : esc_html__('No', self::DOMAIN),
             );
@@ -107,6 +109,19 @@ final class Admin
             printf('<option value="%s"%s>%s</option>', esc_attr($resolution->value), selected($resolution->value, $return->resolution->value, false), esc_html(self::resolutionLabel($resolution)));
         }
         echo '</select></label></p>';
+        if ($order === null) {
+            if ($return->refundTotal !== null) {
+                echo '<p><strong>' . esc_html__('Refunded', self::DOMAIN) . ':</strong> ' . wp_kses_post(wc_price((float) $return->refundTotal, $return->currency === null ? [] : ['currency' => $return->currency])) . '</p>';
+            }
+            echo '<p class="description">' . esc_html__('A return with no original order has no WooCommerce refund, so its money is not in WooCommerce\'s refund reports.', self::DOMAIN) . '</p>';
+            $note = get_post_meta($post->ID, Returns::RESTOCK_NOTE, true);
+            if (is_string($note) && $note !== '') {
+                echo '<p><strong>' . esc_html__('Restocked', self::DOMAIN) . ':</strong> ' . esc_html($note) . '</p>';
+            }
+            submit_button(__('Update return', self::DOMAIN));
+
+            return;
+        }
         $refunds = $order->get_refunds();
         if ($refunds !== []) {
             echo '<fieldset><legend>' . esc_html__('Refunds that settle it', self::DOMAIN) . '</legend>';
@@ -142,18 +157,7 @@ final class Admin
         $refunds = array_values(array_filter(array_map(static fn(mixed $refund): int => is_numeric($refund) ? (int) $refund : 0, $posted), static fn(int $refund): bool => $refund > 0));
         remove_action('save_post_' . Returns::POST_TYPE, self::save(...));
         try {
-            Returns::save(new ReturnRequest(
-                $return->orderId,
-                $return->items,
-                $status,
-                $return->reason,
-                $return->note,
-                $resolution,
-                $refunds,
-                $return->exchangeOrderId,
-                $return->externalId,
-                $return->requestedAt,
-            ), $id);
+            Returns::save($return->decided($status, $resolution, $refunds), $id);
         } catch (InvalidArgumentException) {
             // The items were valid when the return was made; nothing about them changes here.
         }
@@ -208,8 +212,25 @@ final class Admin
         };
     }
 
-    private static function orderLink(int $orderId): void
+    /** What an item is called: its order line's name, else what the till called it, else its product's name. */
+    private static function itemName(ReturnItem $item, ?WC_Order $order): string
     {
+        if ($item->orderItemId !== null) {
+            $line = $order?->get_item($item->orderItemId);
+
+            return $line instanceof WC_Order_Item_Product ? $line->get_name() : '#' . $item->orderItemId;
+        }
+
+        return $item->name !== '' ? $item->name : (Returns::product($item, null)?->get_name() ?? '#' . (string) $item->productId);
+    }
+
+    private static function orderLink(?int $orderId): void
+    {
+        if ($orderId === null) {
+            echo esc_html__('No original order', self::DOMAIN);
+
+            return;
+        }
         $order = wc_get_order($orderId);
         if ($order instanceof WC_Order) {
             printf('<a href="%s">#%s</a>', esc_url($order->get_edit_order_url()), esc_html($order->get_order_number()));

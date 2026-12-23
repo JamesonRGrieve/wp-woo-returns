@@ -112,7 +112,7 @@ final class Storefront
         }
         echo '<table class="woocommerce-orders-table shop_table shop_table_responsive"><thead><tr><th>' . esc_html__('Return', self::DOMAIN) . '</th><th>' . esc_html__('Order', self::DOMAIN) . '</th><th>' . esc_html__('Items', self::DOMAIN) . '</th><th>' . esc_html__('Status', self::DOMAIN) . '</th></tr></thead><tbody>';
         foreach ($returns as $id => $return) {
-            $returnOrder = wc_get_order($return->orderId);
+            $returnOrder = $return->orderId === null ? null : wc_get_order($return->orderId);
             printf(
                 '<tr><td data-title="%s">#%d</td><td data-title="%s">%s</td><td data-title="%s">%d</td><td data-title="%s">%s</td></tr>',
                 esc_attr__('Return', self::DOMAIN),

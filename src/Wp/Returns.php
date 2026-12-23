@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use WC_Order;
 use WC_Order_Item_Product;
 use WC_Product;
+use WooReturns\ReturnItem;
 use WooReturns\ReturnRequest;
 use WooReturns\ReturnStatus;
 use WP_Post;
@@ -36,6 +37,17 @@ use WP_Post;
  *     refundIds: [$refundId],
  *     externalId: 'shopify:gid://shopify/Return/7',
  * ));
+ *
+ * // A no-receipt return at a till: no order, so items name products and the return keeps what was refunded.
+ * $id = Returns::upsert('square:return-order:Q7', new ReturnRequest(
+ *     null,
+ *     [new ReturnItem(null, 1, productId: $productId, name: 'Mug', amount: '18.00')],
+ *     ReturnStatus::Completed,
+ *     resolution: Resolution::Refund,
+ *     externalId: 'square:return-order:Q7',
+ *     refundTotal: '18.00',
+ *     currency: 'CAD',
+ * ));
  * ```
  */
 final class Returns
@@ -47,6 +59,8 @@ final class Returns
     public const STATUS = '_wcr_status';
     public const EXTERNAL = '_wcr_external';
     public const RESTOCKED = '_wcr_restocked';
+    /** On a return with no original order: what restocking changed (an order's goes in an order note). */
+    public const RESTOCK_NOTE = '_wcr_restock_note';
 
     private const DOMAIN = 'wp-woo-returns';
 
@@ -92,6 +106,10 @@ final class Returns
      */
     public static function forOrder(int $orderId): array
     {
+        if ($orderId < 1) {
+            return [];
+        }
+
         return self::load(self::query([self::ORDER => (string) $orderId], -1));
     }
 
@@ -116,20 +134,25 @@ final class Returns
         if ($id !== null && $current !== null && $current->equals($return)) {
             return $id;
         }
-        $order = wc_get_order($return->orderId);
-        if (!$order instanceof WC_Order) {
-            throw new InvalidArgumentException("Order {$return->orderId} doesn't exist.");
-        }
-        $faults = $return->overReturned(self::ordered($order), self::returned($return->orderId, $id));
-        if ($faults !== []) {
-            throw new InvalidArgumentException(sprintf('More is returned than order %d has left on line(s) %s.', $return->orderId, implode(', ', $faults)));
+        $order = null;
+        if ($return->orderId !== null) {
+            $order = wc_get_order($return->orderId);
+            if (!$order instanceof WC_Order) {
+                throw new InvalidArgumentException("Order {$return->orderId} doesn't exist.");
+            }
+            $faults = $return->overReturned(self::ordered($order), self::returned($return->orderId, $id));
+            if ($faults !== []) {
+                throw new InvalidArgumentException(sprintf('More is returned than order %d has left on line(s) %s.', $return->orderId, implode(', ', $faults)));
+            }
         }
         if ($id === null || $current === null) {
             $id = wp_insert_post([
                 'post_type' => self::POST_TYPE,
                 'post_status' => 'publish',
-                /* translators: %s: order number */
-                'post_title' => sprintf(__('Return for order #%s', self::DOMAIN), $order->get_order_number()),
+                'post_title' => $order instanceof WC_Order
+                    /* translators: %s: order number */
+                    ? sprintf(__('Return for order #%s', self::DOMAIN), $order->get_order_number())
+                    : __('Return with no original order', self::DOMAIN),
                 'post_date_gmt' => ($return->requestedAt ?? new \DateTimeImmutable())->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             ], true);
             if (!is_int($id)) {
@@ -137,8 +160,9 @@ final class Returns
             }
         }
         update_post_meta($id, self::DATA, wp_slash($return->toJson()));
-        update_post_meta($id, self::ORDER, (string) $return->orderId);
-        update_post_meta($id, self::CUSTOMER, (string) $order->get_customer_id());
+        // No original order: the order meta stays empty, so forOrder() and returned() never count it for an order.
+        update_post_meta($id, self::ORDER, $order instanceof WC_Order ? (string) $return->orderId : '');
+        update_post_meta($id, self::CUSTOMER, (string) ($order instanceof WC_Order ? $order->get_customer_id() : ($return->customerId ?? 0)));
         update_post_meta($id, self::STATUS, $return->status->value);
         if ($return->externalId === null) {
             delete_post_meta($id, self::EXTERNAL);
@@ -197,16 +221,18 @@ final class Returns
         return $returned;
     }
 
-    /** Puts the restockable items back into stock, once per return, with an order note. */
-    private static function restock(int $id, ReturnRequest $return, WC_Order $order): void
+    /**
+     * Puts the restockable items back into stock, once per return, with an order note (on a return with no
+     * original order, the note is kept on the return).
+     */
+    private static function restock(int $id, ReturnRequest $return, ?WC_Order $order): void
     {
         if (get_post_meta($id, self::RESTOCKED, true) !== '') {
             return;
         }
         $notes = [];
         foreach ($return->items as $item) {
-            $line = $order->get_item($item->orderItemId);
-            $product = $line instanceof WC_Order_Item_Product ? $line->get_product() : null;
+            $product = self::product($item, $order);
             if (!$item->restock || !$product instanceof WC_Product || !$product->managing_stock()) {
                 continue;
             }
@@ -214,10 +240,25 @@ final class Returns
             $notes[] = sprintf('%s %d→%d', $product->get_formatted_name(), (int) $stock - $item->quantity, (int) $stock);
         }
         update_post_meta($id, self::RESTOCKED, gmdate('c'));
-        if ($notes !== []) {
+        if ($order === null) {
+            update_post_meta($id, self::RESTOCK_NOTE, implode(', ', $notes));
+        } elseif ($notes !== []) {
             /* translators: 1: return ID, 2: products and their stock changes */
             $order->add_order_note(sprintf(__('Return %1$d restocked: %2$s', self::DOMAIN), $id, implode(', ', $notes)));
         }
+    }
+
+    /** A returned item's product: its order line's, or on a return with no original order the one it names. */
+    public static function product(ReturnItem $item, ?WC_Order $order): ?WC_Product
+    {
+        if ($item->orderItemId !== null) {
+            $line = $order?->get_item($item->orderItemId);
+            $product = $line instanceof WC_Order_Item_Product ? $line->get_product() : null;
+        } else {
+            $product = $item->productId === null ? null : wc_get_product($item->productId);
+        }
+
+        return $product instanceof WC_Product ? $product : null;
     }
 
     /**

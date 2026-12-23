@@ -20,6 +20,12 @@ what the customer gets (a refund, an exchange or store credit). It moves Request
 Completed, or ends Rejected or Cancelled. A line can't be returned past what was ordered, counting the order's
 other returns (rejected and cancelled ones give their units back).
 
+A **return with no original order** (a no-receipt return at a till, such as Square's) names products instead of
+order lines, or only what the till called an item, and keeps what was refunded and its currency on the return
+itself. WooCommerce refunds belong to orders, so **that money is not in WooCommerce's refund reports**; the
+return's screen says so. Its restocking note is kept on the return. Customers can't create one: they come from
+the importer or the PHP API.
+
 - **Customers** ask for a return in My Account: completed orders inside the return window (30 days by default,
   option `wcr_window_days`, 0 for no limit) get a "Return items" action, the form takes quantities per line and a
   reason, and the **Returns** tab lists their returns and where each stands.
@@ -50,6 +56,18 @@ $id = Returns::upsert('shopify:gid://shopify/Return/7', new ReturnRequest(
     externalId: 'shopify:gid://shopify/Return/7',
 ));
 
+// A no-receipt return: no order, so items name products (or only a name) and the return keeps its refund total.
+$id = Returns::upsert('square:return-order:Q7', new ReturnRequest(
+    null,
+    [new ReturnItem(null, 1, productId: $productId, name: 'Mug', amount: '18.00')],
+    ReturnStatus::Completed,
+    resolution: Resolution::Refund,
+    externalId: 'square:return-order:Q7',
+    customerId: $customerId,   // or null
+    refundTotal: '18.00',
+    currency: 'CAD',
+));
+
 Returns::save($return, $id);        // create (no $id) or update
 Returns::get($id);                  // the return, or null
 Returns::forOrder($orderId);        // by return ID
@@ -57,7 +75,7 @@ Returns::forCustomer($customerId);
 ```
 
 `save` refuses (InvalidArgumentException) a return whose order is gone or whose items aren't on the order or are
-already returned. Returns are private `wcr_return` posts with their data as JSON meta (`_wcr_data`) and the order,
+already returned, and a return that mixes order lines with products. Returns are private `wcr_return` posts with their data as JSON meta (`_wcr_data`) and the order,
 customer, status and external ID beside it for lookups.
 
 ## Status
