@@ -104,7 +104,7 @@ final class Admin
         }
         echo '</select></label> <label>' . esc_html__('Resolution', self::DOMAIN) . ' <select name="wcr_resolution">';
         foreach (Resolution::cases() as $resolution) {
-            printf('<option value="%s"%s>%s</option>', esc_attr($resolution->value), selected($resolution, $return->resolution, false), esc_html(self::resolutionLabel($resolution)));
+            printf('<option value="%s"%s>%s</option>', esc_attr($resolution->value), selected($resolution->value, $return->resolution->value, false), esc_html(self::resolutionLabel($resolution)));
         }
         echo '</select></label></p>';
         $refunds = $order->get_refunds();
