@@ -40,6 +40,11 @@ final class Plugin
                     implode(', ', $missing),
                 )) . '</p></div>';
             });
+
+            return;
         }
+        add_action('init', Returns::register(...));
+        Admin::register();
+        Storefront::register();
     }
 }
