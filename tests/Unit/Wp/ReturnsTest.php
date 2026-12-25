@@ -34,6 +34,7 @@ final class ReturnsTest extends ShopTestCase
         return [self::reread($order->get_id()), (int) array_key_first($order->get_items())];
     }
 
+    /** @phpstan-impure */
     private function stock(): int
     {
         return (int) self::read($this->mug)->get_stock_quantity();
