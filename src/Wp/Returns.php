@@ -155,9 +155,9 @@ final class Returns
                     : __('Return with no original order', self::DOMAIN),
                 'post_date_gmt' => ($return->requestedAt ?? new \DateTimeImmutable())->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
             ], true);
-            if (!is_int($id)) {
-                throw new InvalidArgumentException('The return could not be stored.');
-            }
+        }
+        if (!is_int($id) || $id < 1) {
+            throw new InvalidArgumentException('The return could not be stored.');
         }
         update_post_meta($id, self::DATA, wp_slash($return->toJson()));
         // No original order: the order meta stays empty, so forOrder() and returned() never count it for an order.
@@ -179,7 +179,11 @@ final class Returns
         return $id;
     }
 
-    /** Creates or updates the return mirrored with this external ID; returns its ID. Writes nothing when it is already so. */
+    /**
+     * Creates or updates the return mirrored with this external ID; returns its ID. Writes nothing when it is already so.
+     *
+     * @api
+     */
     public static function upsert(string $externalId, ReturnRequest $return): int
     {
         return self::save($return, self::find($externalId));
