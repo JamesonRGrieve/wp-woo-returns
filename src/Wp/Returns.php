@@ -137,7 +137,8 @@ final class Returns
         }
         // One at a time for an order: what is left of it is counted and taken together.
         $lock = $wpdb->prefix . 'wcr_' . ($return->orderId === null ? 'return_' . ($id ?? 0) : 'order_' . $return->orderId);
-        if ((string) $wpdb->get_var((string) $wpdb->prepare('SELECT GET_LOCK(%s, 10)', $lock)) !== '1') {
+        // MySQL answers 0 when somebody else still has it, and NULL for an error.
+        if (in_array($wpdb->get_var((string) $wpdb->prepare('SELECT GET_LOCK(%s, 10)', $lock)), [null, '0'], true)) {
             throw new InvalidArgumentException('Another return of this order is being saved.');
         }
         try {
