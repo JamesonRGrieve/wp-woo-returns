@@ -283,16 +283,23 @@ final class Returns
         }
     }
 
+    /** A number that WooCommerce keeps on an order line; 0 when it has none. */
+    private static function counted(WC_Order_Item_Product $line, string $key): int
+    {
+        $count = $line->get_meta($key);
+
+        return is_numeric($count) ? (int) $count : 0;
+    }
+
     /** Takes up to `$quantity` units off what the line still holds of the stock; returns how many. */
     private static function takeBack(WC_Order_Item_Product $line, int $quantity): int
     {
         $line->read_meta_data(true);
-        $held = $line->get_meta('_reduced_stock');
-        $back = $line->get_meta('_restock_refunded_items');
-        $units = min($quantity, is_numeric($held) ? (int) $held : 0);
+        $held = self::counted($line, '_reduced_stock');
+        $units = min($quantity, $held);
         if ($units > 0) {
-            $line->update_meta_data('_reduced_stock', (string) ((int) $held - $units));
-            $line->update_meta_data('_restock_refunded_items', (string) ((is_numeric($back) ? (int) $back : 0) + $units));
+            $line->update_meta_data('_reduced_stock', (string) ($held - $units));
+            $line->update_meta_data('_restock_refunded_items', (string) (self::counted($line, '_restock_refunded_items') + $units));
             $line->save();
         }
 

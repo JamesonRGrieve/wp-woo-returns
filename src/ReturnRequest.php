@@ -171,6 +171,14 @@ final readonly class ReturnRequest
         return json_encode($this->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     }
 
+    /** @param array<array-key, mixed> $data */
+    private static function text(array $data, string $key): ?string
+    {
+        $text = $data[$key] ?? null;
+
+        return is_string($text) ? $text : null;
+    }
+
     /** The return stored by toJson(), or null when the value isn't one. */
     public static function fromJson(mixed $json): ?self
     {
@@ -196,27 +204,24 @@ final readonly class ReturnRequest
         }
         $refunds = is_array($data['refunds'] ?? null) ? array_values(array_filter($data['refunds'], is_int(...))) : [];
         $exchange = $data['exchange_order'] ?? null;
-        $external = $data['external_id'] ?? null;
         $customer = $data['customer'] ?? null;
-        $total = $data['refund_total'] ?? null;
-        $currency = $data['currency'] ?? null;
         try {
-            $requested = is_string($data['requested_at'] ?? null) ? new DateTimeImmutable($data['requested_at']) : null;
+            $requested = self::text($data, 'requested_at');
 
             return new self(
                 $order,
                 $items,
-                ReturnStatus::tryFrom(is_string($data['status'] ?? null) ? $data['status'] : '') ?? ReturnStatus::Requested,
-                is_string($data['reason'] ?? null) ? $data['reason'] : '',
-                is_string($data['note'] ?? null) ? $data['note'] : '',
-                Resolution::tryFrom(is_string($data['resolution'] ?? null) ? $data['resolution'] : '') ?? Resolution::None,
+                ReturnStatus::tryFrom(self::text($data, 'status') ?? '') ?? ReturnStatus::Requested,
+                self::text($data, 'reason') ?? '',
+                self::text($data, 'note') ?? '',
+                Resolution::tryFrom(self::text($data, 'resolution') ?? '') ?? Resolution::None,
                 $refunds,
                 is_int($exchange) ? $exchange : null,
-                is_string($external) && $external !== '' ? $external : null,
-                $requested,
+                self::text($data, 'external_id') ?: null,
+                $requested === null ? null : new DateTimeImmutable($requested),
                 is_int($customer) ? $customer : null,
-                is_string($total) ? $total : null,
-                is_string($currency) ? $currency : null,
+                self::text($data, 'refund_total'),
+                self::text($data, 'currency'),
             );
         } catch (Exception) {
             return null;
