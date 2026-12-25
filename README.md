@@ -33,7 +33,8 @@ the importer or the PHP API.
   resolution, and the order's refunds that settle it (refunds are made on the order as usual). Each order's
   screen lists its returns.
 - **Restocking:** when a return reaches Received (or is completed), its restockable items go back into stock
-  once, with an order note.
+  once, with an order note. What the order's line took from stock is counted down as WooCommerce does, so restocking a
+  refund or cancelling the order doesn't add the same units again, and units the order never took aren't added.
 - Every status change fires `wp_woo_returns_status` ($id, $return, $previousStatus) for emails or workflows.
 
 ## PHP API
@@ -80,7 +81,8 @@ customer, status and external ID beside it for lookups.
 
 ## Status
 
-Returns, the admin screens, the customer request flow and restocking are built, with unit tests. It has not yet been run end to end on a real WooCommerce store.
+Returns, the admin screens, the customer request flow and restocking are built, with unit tests;
+`tools/site-test.sh` checks them on a real WordPress and WooCommerce.
 
 ## Development
 

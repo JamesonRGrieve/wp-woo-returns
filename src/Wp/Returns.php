@@ -14,6 +14,7 @@ use WooReturns\ReturnItem;
 use WooReturns\ReturnRequest;
 use WooReturns\ReturnStatus;
 use WP_Post;
+use wpdb;
 
 /**
  * The plugin's PHP API, and where returns are kept: a private `wcr_return` post per return, its data as JSON
@@ -130,6 +131,28 @@ final class Returns
      */
     public static function save(ReturnRequest $return, ?int $id = null): int
     {
+        global $wpdb;
+        if (!$wpdb instanceof wpdb) {
+            throw new InvalidArgumentException('The return could not be stored.');
+        }
+        // One at a time for an order: what is left of it is counted and taken together.
+        $lock = $wpdb->prefix . 'wcr_' . ($return->orderId === null ? 'return_' . ($id ?? 0) : 'order_' . $return->orderId);
+        if ((string) $wpdb->get_var((string) $wpdb->prepare('SELECT GET_LOCK(%s, 10)', $lock)) !== '1') {
+            throw new InvalidArgumentException('Another return of this order is being saved.');
+        }
+        try {
+            return self::store($return, $id);
+        } finally {
+            $wpdb->query((string) $wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+        }
+    }
+
+    /** Saves a return nobody else is saving, from what the database holds now. */
+    private static function store(ReturnRequest $return, ?int $id): int
+    {
+        if ($id !== null) {
+            wp_cache_delete($id, 'post_meta');
+        }
         $current = $id === null ? null : self::get($id);
         if ($id !== null && $current !== null && $current->equals($return)) {
             return $id;
@@ -214,8 +237,10 @@ final class Returns
     public static function returned(int $orderId, ?int $except = null): array
     {
         $returned = [];
-        foreach (self::forOrder($orderId) as $id => $return) {
-            if ($id !== $except) {
+        foreach (self::query([self::ORDER => (string) $orderId], -1) as $id) {
+            wp_cache_delete($id, 'post_meta');
+            $return = $id === $except ? null : self::get($id);
+            if ($return !== null) {
                 foreach ($return->held() as $line => $units) {
                     $returned[$line] = ($returned[$line] ?? 0) + $units;
                 }
@@ -227,7 +252,8 @@ final class Returns
 
     /**
      * Puts the restockable items back into stock, once per return, with an order note (on a return with no
-     * original order, the note is kept on the return).
+     * original order, the note is kept on the return). An order's line gives back no more than it took from stock and
+     * keeps count as WooCommerce does, so a refund or a cancellation doesn't put the same units back again.
      */
     private static function restock(int $id, ReturnRequest $return, ?WC_Order $order): void
     {
@@ -240,8 +266,13 @@ final class Returns
             if (!$item->restock || !$product instanceof WC_Product || !$product->managing_stock()) {
                 continue;
             }
-            $stock = wc_update_product_stock($product, $item->quantity, 'increase');
-            $notes[] = sprintf('%s %d→%d', $product->get_formatted_name(), (int) $stock - $item->quantity, (int) $stock);
+            $line = $item->orderItemId === null ? null : $order?->get_item($item->orderItemId);
+            $units = $line instanceof WC_Order_Item_Product ? self::takeBack($line, $item->quantity) : $item->quantity;
+            if ($units < 1) {
+                continue;
+            }
+            $stock = wc_update_product_stock($product, $units, 'increase');
+            $notes[] = sprintf('%s %d→%d', $product->get_formatted_name(), (int) $stock - $units, (int) $stock);
         }
         update_post_meta($id, self::RESTOCKED, gmdate('c'));
         if ($order === null) {
@@ -250,6 +281,22 @@ final class Returns
             /* translators: 1: return ID, 2: products and their stock changes */
             $order->add_order_note(sprintf(__('Return %1$d restocked: %2$s', self::DOMAIN), $id, implode(', ', $notes)));
         }
+    }
+
+    /** Takes up to `$quantity` units off what the line still holds of the stock; returns how many. */
+    private static function takeBack(WC_Order_Item_Product $line, int $quantity): int
+    {
+        $line->read_meta_data(true);
+        $held = $line->get_meta('_reduced_stock');
+        $back = $line->get_meta('_restock_refunded_items');
+        $units = min($quantity, is_numeric($held) ? (int) $held : 0);
+        if ($units > 0) {
+            $line->update_meta_data('_reduced_stock', (string) ((int) $held - $units));
+            $line->update_meta_data('_restock_refunded_items', (string) ((is_numeric($back) ? (int) $back : 0) + $units));
+            $line->save();
+        }
+
+        return $units;
     }
 
     /** A returned item's product: its order line's, or on a return with no original order the one it names. */
@@ -284,6 +331,7 @@ final class Returns
             'order' => 'ASC',
             'posts_per_page' => $limit,
             'no_found_rows' => true,
+            'cache_results' => false,
         ]);
 
         return array_values(array_filter($ids, is_int(...)));
