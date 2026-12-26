@@ -64,6 +64,7 @@ final class Returns
     public const RESTOCK_NOTE = '_wcr_restock_note';
 
     private const DOMAIN = 'wp-woo-returns';
+    private const LOCK_SECONDS = 10;
 
     public static function register(): void
     {
@@ -137,14 +138,13 @@ final class Returns
         }
         // One at a time for an order: what is left of it is counted and taken together.
         $lock = $wpdb->prefix . 'wcr_' . ($return->orderId === null ? 'return_' . ($id ?? 0) : 'order_' . $return->orderId);
-        // MySQL answers 0 when somebody else still has it, and NULL for an error.
-        if (in_array($wpdb->get_var((string) $wpdb->prepare('SELECT GET_LOCK(%s, 10)', $lock)), [null, '0'], true)) {
+        if (!Lock::take($lock, self::LOCK_SECONDS)) {
             throw new InvalidArgumentException('Another return of this order is being saved.');
         }
         try {
             return self::store($return, $id);
         } finally {
-            $wpdb->query((string) $wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+            Lock::free($lock);
         }
     }
 

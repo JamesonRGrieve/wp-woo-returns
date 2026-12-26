@@ -89,4 +89,18 @@ final class ReturnsTest extends ShopTestCase
         self::assertSame(11, $this->stock());
         self::assertSame($id, Returns::find('till:7'));
     }
+
+    public static function ask(int $order, int $line): int
+    {
+        return Returns::save(new ReturnRequest($order, [new ReturnItem($line, 1)]));
+    }
+
+    public function testAtTheSameMomentNoMoreIsReturnedThanWasBought(): void
+    {
+        [$order, $line] = $this->sold(2);
+        $answers = Together::run(6, [self::class, 'ask'], [$order->get_id(), $line]);
+
+        self::assertCount(2, array_filter($answers, is_int(...)));
+        self::assertSame([], Storefront::returnable(self::reread($order->get_id())));
+    }
 }
