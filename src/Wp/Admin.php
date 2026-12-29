@@ -9,6 +9,7 @@ namespace WooReturns\Wp;
 use InvalidArgumentException;
 use WC_Order;
 use WC_Order_Item_Product;
+use WooReturns\Read;
 use WooReturns\Resolution;
 use WooReturns\ReturnItem;
 use WooReturns\ReturnStatus;
@@ -114,8 +115,8 @@ final class Admin
                 echo '<p><strong>' . esc_html__('Refunded', self::DOMAIN) . ':</strong> ' . wp_kses_post(wc_price((float) $return->refundTotal, $return->currency === null ? [] : ['currency' => $return->currency])) . '</p>';
             }
             echo '<p class="description">' . esc_html__('A return with no original order has no WooCommerce refund, so its money is not in WooCommerce\'s refund reports.', self::DOMAIN) . '</p>';
-            $note = get_post_meta($post->ID, Returns::RESTOCK_NOTE, true);
-            if (is_string($note) && $note !== '') {
+            $note = Read::string(get_post_meta($post->ID, Returns::RESTOCK_NOTE, true)) ?? '';
+            if ($note !== '') {
                 echo '<p><strong>' . esc_html__('Restocked', self::DOMAIN) . ':</strong> ' . esc_html($note) . '</p>';
             }
             submit_button(__('Update return', self::DOMAIN));
@@ -148,13 +149,12 @@ final class Admin
         if ($return === null) {
             return;
         }
-        $status = ReturnStatus::tryFrom(is_string($_POST['wcr_status'] ?? null) ? sanitize_key($_POST['wcr_status']) : '') ?? $return->status;
+        $status = ReturnStatus::tryFrom(sanitize_key(Read::string($_POST['wcr_status'] ?? null) ?? '')) ?? $return->status;
         if ($status !== $return->status && !in_array($status, $return->status->next(), true)) {
             $status = $return->status;
         }
-        $resolution = Resolution::tryFrom(is_string($_POST['wcr_resolution'] ?? null) ? sanitize_key($_POST['wcr_resolution']) : '') ?? $return->resolution;
-        $posted = is_array($_POST['wcr_refunds'] ?? null) ? $_POST['wcr_refunds'] : [];
-        $refunds = array_values(array_filter(array_map(static fn(mixed $refund): int => is_numeric($refund) ? (int) $refund : 0, $posted), static fn(int $refund): bool => $refund > 0));
+        $resolution = Resolution::tryFrom(sanitize_key(Read::string($_POST['wcr_resolution'] ?? null) ?? '')) ?? $return->resolution;
+        $refunds = array_values(array_filter(array_map(Read::int(...), Read::array($_POST['wcr_refunds'] ?? null)), static fn(int $refund): bool => $refund > 0));
         remove_action('save_post_' . Returns::POST_TYPE, self::save(...));
         try {
             Returns::save($return->decided($status, $resolution, $refunds), $id);

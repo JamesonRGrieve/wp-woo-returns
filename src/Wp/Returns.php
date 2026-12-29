@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use WC_Order;
 use WC_Order_Item_Product;
 use WC_Product;
+use WooReturns\Read;
 use WooReturns\ReturnItem;
 use WooReturns\ReturnRequest;
 use WooReturns\ReturnStatus;
@@ -287,9 +288,7 @@ final class Returns
     /** A number that WooCommerce keeps on an order line; 0 when it has none. */
     private static function counted(WC_Order_Item_Product $line, string $key): int
     {
-        $count = $line->get_meta($key);
-
-        return is_numeric($count) ? (int) $count : 0;
+        return Read::int($line->get_meta($key));
     }
 
     /** Takes up to `$quantity` units off what the line still holds of the stock; returns how many. */

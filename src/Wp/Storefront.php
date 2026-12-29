@@ -10,6 +10,7 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use WC_Order;
 use WC_Order_Item_Product;
+use WooReturns\Read;
 use WooReturns\ReturnItem;
 use WooReturns\ReturnRequest;
 use WooReturns\ReturnStatus;
@@ -31,7 +32,9 @@ final class Storefront
 
     public static function register(): void
     {
-        add_action('init', static fn() => add_rewrite_endpoint(self::ENDPOINT, EP_ROOT | EP_PAGES));
+        add_action('init', static function (): void {
+            add_rewrite_endpoint(self::ENDPOINT, EP_ROOT | EP_PAGES);
+        });
         add_filter('woocommerce_get_query_vars', self::queryVars(...));
         add_filter('woocommerce_account_menu_items', self::menu(...));
         add_action('woocommerce_account_' . self::ENDPOINT . '_endpoint', self::page(...));
@@ -45,10 +48,8 @@ final class Storefront
     public static function queryVars(mixed $vars): array
     {
         $out = [];
-        foreach (is_array($vars) ? $vars : [] as $key => $var) {
-            if (is_string($var)) {
-                $out[(string) $key] = $var;
-            }
+        foreach (Read::strings($vars) as $key => $var) {
+            $out[(string) $key] = $var;
         }
         $out[self::ENDPOINT] = self::ENDPOINT;
 
@@ -60,9 +61,8 @@ final class Storefront
      */
     public static function menu(mixed $items): array
     {
-        $items = is_array($items) ? array_filter($items, is_string(...)) : [];
         $menu = [];
-        foreach ($items as $key => $label) {
+        foreach (Read::strings($items) as $key => $label) {
             if ($key === 'customer-logout') {
                 $menu[self::ENDPOINT] = __('Returns', self::DOMAIN);
             }
@@ -139,15 +139,15 @@ final class Storefront
             return;
         }
         $left = self::returnable($order);
-        $posted = is_array($_POST['wcr_qty'] ?? null) ? $_POST['wcr_qty'] : [];
+        $posted = Read::array($_POST['wcr_qty'] ?? null);
         $items = [];
         foreach ($left as $line => $units) {
-            $quantity = isset($posted[$line]) && is_string($posted[$line]) ? min($units, absint($posted[$line])) : 0;
+            $quantity = min($units, absint(Read::string($posted[$line] ?? null) ?? ''));
             if ($quantity > 0) {
                 $items[] = new ReturnItem($line, $quantity);
             }
         }
-        $reason = isset($_POST['wcr_reason']) && is_string($_POST['wcr_reason']) ? sanitize_textarea_field(wp_unslash($_POST['wcr_reason'])) : '';
+        $reason = sanitize_textarea_field(Read::string(wp_unslash($_POST['wcr_reason'] ?? '')) ?? '');
         if ($items === []) {
             wc_add_notice(__('Choose at least one item to return.', self::DOMAIN), 'error');
 
@@ -180,7 +180,7 @@ final class Storefront
         if (!$order->has_status('completed') || $completed === null) {
             return [];
         }
-        $option = get_option(self::WINDOW_OPTION, self::DEFAULT_WINDOW);
+        $option = Read::scalar(get_option(self::WINDOW_OPTION, self::DEFAULT_WINDOW)) ?? '';
         $window = is_numeric($option) ? (int) $option : self::DEFAULT_WINDOW;
         if ($window > 0 && $completed->getTimestamp() + $window * DAY_IN_SECONDS < time()) {
             return [];

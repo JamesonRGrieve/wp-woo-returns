@@ -174,9 +174,7 @@ final readonly class ReturnRequest
     /** @param array<array-key, mixed> $data */
     private static function text(array $data, string $key): ?string
     {
-        $text = $data[$key] ?? null;
-
-        return is_string($text) ? $text : null;
+        return Read::string($data[$key] ?? null);
     }
 
     /** The return stored by toJson(), or null when the value isn't one. */
@@ -195,16 +193,13 @@ final readonly class ReturnRequest
             return null;
         }
         $items = [];
-        foreach ($data['items'] as $raw) {
-            $item = ReturnItem::fromArray($raw);
+        foreach (array_map(ReturnItem::fromArray(...), Read::array($data['items'])) as $item) {
             if ($item === null) {
                 return null;
             }
             $items[] = $item;
         }
-        $refunds = is_array($data['refunds'] ?? null) ? array_values(array_filter($data['refunds'], is_int(...))) : [];
-        $exchange = $data['exchange_order'] ?? null;
-        $customer = $data['customer'] ?? null;
+        $external = self::text($data, 'external_id');
         try {
             $requested = self::text($data, 'requested_at');
 
@@ -215,11 +210,11 @@ final readonly class ReturnRequest
                 self::text($data, 'reason') ?? '',
                 self::text($data, 'note') ?? '',
                 Resolution::tryFrom(self::text($data, 'resolution') ?? '') ?? Resolution::None,
-                $refunds,
-                is_int($exchange) ? $exchange : null,
-                self::text($data, 'external_id') ?: null,
+                array_values(Read::ints($data['refunds'] ?? null)),
+                Read::whole($data['exchange_order'] ?? null),
+                $external === '' ? null : $external,
                 $requested === null ? null : new DateTimeImmutable($requested),
-                is_int($customer) ? $customer : null,
+                Read::whole($data['customer'] ?? null),
                 self::text($data, 'refund_total'),
                 self::text($data, 'currency'),
             );
